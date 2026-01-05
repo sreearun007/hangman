@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Hangman</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #f3f4f6;
+      margin: 0;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      color: #333;
+    }
+
+    h1 {
+      font-size: 28px;
+      margin-bottom: 10px;
+    }
+
+    #top-bar {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-bottom: 10px;
+    }
+
+    select, button {
+      padding: 6px 10px;
+      font-size: 14px;
+      border-radius: 4px;
+      border: 1px solid #ccc;
+      background: #fff;
+      cursor: pointer;
+    }
+
+    #fileUpload {
+      margin-bottom: 10px;
+    }
+
+    #status-bar {
+      display: flex;
+      gap: 20px;
+      justify-content: center;
+      font-size: 16px;
+      margin-bottom: 10px;
+    }
+
+    #word {
+      font-size: 32px;
+      letter-spacing: 10px;
+      margin: 10px 0;
+    }
+
+    #letters {
+      display: grid;
+      grid-template-columns: repeat(13, 1fr);
+      gap: 6px;
+      max-width: 520px;
+      margin-bottom: 10px;
+    }
+
+    .letter {
+      height: 36px;
+      background: #e2e8f0;
+      border: none;
+      border-radius: 4px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+
+    .letter:disabled {
+      background: #cbd5e1;
+      cursor: default;
+    }
+
+    #loadStatus {
+      font-size: 14px;
+      margin-bottom: 6px;
+      color: #555;
+    }
+  </style>
+</head>
+<body>
+  <h1>Hangman</h1>
+
+  <div id="top-bar">
+    <select id="difficulty">
+      <option value="random">Random</option>
+      <option value="easy">Easy</option>
+      <option value="medium">Medium</option>
+      <option value="hard">Hard</option>
+    </select>
+    <select id="category">
+      <option value="any">Any Category</option>
+    </select>
+    <button id="reset">Restart</button>
+    <button id="resetStats">Reset Stats</button>
+  </div>
+
+  <input type="file" id="fileUpload" accept=".txt" style="display:none;" />
+
+  <div id="loadStatus">Loading words...</div>
+
+  <div id="status-bar">
+    <div id="categoryDisplay">Category: —</div>
+    <div id="lives">Lives: 6</div>
+    <div id="score">Wins: 0</div>
+    <div id="bestTime">Best Time: —</div>
+  </div>
+
+  <div id="word">_ _ _ _ _</div>
+  <div id="letters"></div>
+  <div id="status">Guess the word!</div>
+
+  <script>
+    let allWords = [];
+    let selectedWord = '';
+    let selectedCategory = '';
+    let guessed = [];
+    let lives = 6;
+    let timer = 0;
+    let timerInterval;
+    let wins = 0;
+    let bestTime = null;
+
+    const wordDisplay = document.getElementById('word');
+    const categoryDisplay = document.getElementById('categoryDisplay');
+    const lettersContainer = document.getElementById('letters');
+    const statusDisplay = document.getElementById('status');
+    const livesDisplay = document.getElementById('lives');
+    const scoreDisplay = document.getElementById('score');
+    const bestTimeDisplay = document.getElementById('bestTime');
+    const resetBtn = document.getElementById('reset');
+    const resetStatsBtn = document.getElementById('resetStats');
+    const difficultySelect = document.getElementById('difficulty');
+    const categorySelect = document.getElementById('category');
+    const loadStatus = document.getElementById('loadStatus');
+    const fileInput = document.getElementById('fileUpload');
+
+    function loadWords() {
+  const isFileMode = location.protocol === 'file:';
+  if (isFileMode) {
+    useFallbackWords('📂 Running in file mode. Using default words until upload');
+    fileInput.style.display = 'block';
+    fileInput.addEventListener('change', handleFileUpload);
+  } else {
+    fetch('words.txt')
+      .then(res => res.text())
+      .then(text => {
+        parseWords(text);
+        loadStatus.textContent = '✅ words.txt loaded from server';
+        populateCategories(difficultySelect.value);
+        init();
+      })
+      .catch(() => {
+        useFallbackWords('⚠️ words.txt not found — using defaults');
+      });
+  }
+}
+
+    function handleFileUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const text = e.target.result;
+        parseWords(text);
+        loadStatus.textContent = '✅ words.txt loaded from upload';
+        populateCategories(difficultySelect.value);
+        init();
+      };
+      reader.readAsText(file);
+    }
+
+    function parseWords(text) {
+      const lines = text.split('\n');
+      allWords = lines.map(line => {
+        const [difficulty, category, word] = line.trim().split('|');
+        return { difficulty, category, word };
+      }).filter(entry => entry.word);
+    }
+
+    function useFallbackWords(message) {
+      allWords = [
+        { difficulty: 'easy', category: 'fruits', word: 'apple' },
+        { difficulty: 'medium', category: 'animals', word: 'giraffe' },
+        { difficulty: 'hard', category: 'science', word: 'photosynthesis' }
+      ];
+      loadStatus.textContent = message;
+      populateCategories(difficultySelect.value);
+      init();
+    }
+
+    function populateCategories(difficulty) {
+      let filtered = allWords;
+      if (difficulty !== 'random') {
+        filtered = allWords.filter(w => w.difficulty === difficulty);
+      }
+
+      const categoryCounts = {};
+      filtered.forEach(w => {
+        categoryCounts[w.category] = (categoryCounts[w.category] || 0) + 1;
+      });
+
+      categorySelect.innerHTML = '';
+      if (Object.keys(categoryCounts).length === 0) {
+        categorySelect.disabled = true;
+        categorySelect.innerHTML = '<option value="any">No categories</option>';
+      } else {
+        categorySelect.disabled = false;
+        const anyOption = document.createElement('option');
+        anyOption.value = 'any';
+        anyOption.textContent = 'Any Category';
+        categorySelect.appendChild(anyOption);
+
+        Object.entries(categoryCounts).forEach(([cat, count]) => {
+          const opt = document.createElement('option');
+          opt.value = cat;
+          opt.textContent = `${cat} (${count})`;
+          categorySelect.appendChild(opt);
+        });
+      }
+    }
+
+    function init() {
+      guessed = [];
+      lives = 6;
+      timer = 0;
+      clearInterval(timerInterval);
+      timerInterval = setInterval(() => timer++, 1000);
+
+      let difficulty = difficultySelect.value;
+      if (difficulty === 'random') {
+        const levels = ['easy', 'medium', 'hard'];
+        difficulty = levels[Math.floor(Math.random() * levels.length)];
+      }
+
+      const category = categorySelect.value;
+      let filtered = allWords.filter(w => w.difficulty === difficulty);
+      if (category !== 'any') {
+        filtered = filtered.filter(w => w.category === category);
+      }
+
+      const entry = filtered[Math.floor(Math.random() * filtered.length)];
+      selectedWord = entry.word.toLowerCase();
+      selectedCategory = entry.category;
+
+      categoryDisplay.textContent = `Category: ${selectedCategory}`;
+      livesDisplay.textContent = `Lives: ${lives}`;
+      wordDisplay.textContent = selectedWord.split('').map(() => '_').join(' ');
+      statusDisplay.textContent = 'Guess the word!';
+      renderLetters();
+    }
+
+    function renderLetters() {
+      lettersContainer.innerHTML = '';
+      for (let i = 65; i <= 90; i++) {
+        const btn = document.createElement('button');
+        btn.textContent = String.fromCharCode(i);
+        btn.classList.add('letter');
+        btn.addEventListener('click', () => handleGuess(btn.textContent.toLowerCase(), btn));
+        lettersContainer.appendChild(btn);
+      }
+    }
+
+    function handleGuess(letter, btn) {
+      btn.disabled = true;
+      if (selectedWord.includes(letter)) {
+        guessed.push(letter);
+        updateWord();
+        checkWin();
+      } else {
+        lives--;
+        livesDisplay.textContent      = `Lives: ${lives}`;
+        if (lives === 0) {
+          statusDisplay.textContent = `💀 Game Over! Word was "${selectedWord}"`;
+          disableAll();
+          clearInterval(timerInterval);
+        }
+      }
+    }
+
+    function updateWord() {
+      const display = selectedWord
+        .split('')
+        .map(letter => (guessed.includes(letter) ? letter : '_'))
+        .join(' ');
+      wordDisplay.textContent = display;
+    }
+
+    function checkWin() {
+      if (selectedWord.split('').every(letter => guessed.includes(letter))) {
+        statusDisplay.textContent = '🎉 You won!';
+        wins++;
+        scoreDisplay.textContent = `Wins: ${wins}`;
+        if (!bestTime || timer < bestTime) {
+          bestTime = timer;
+          bestTimeDisplay.textContent = `Best Time: ${bestTime}s`;
+        }
+        disableAll();
+        clearInterval(timerInterval);
+      }
+    }
+
+    function disableAll() {
+      document.querySelectorAll('.letter').forEach(btn => (btn.disabled = true));
+    }
+
+    resetBtn.addEventListener('click', init);
+    resetStatsBtn.addEventListener('click', () => {
+      wins = 0;
+      bestTime = null;
+      scoreDisplay.textContent = 'Wins: 0';
+      bestTimeDisplay.textContent = 'Best Time: —';
+    });
+
+    difficultySelect.addEventListener('change', () => {
+      populateCategories(difficultySelect.value);
+      init();
+    });
+
+    categorySelect.addEventListener('change', init);
+
+    loadWords();
+  </script>
+</body>
+</html>
